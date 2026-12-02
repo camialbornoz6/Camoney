@@ -723,8 +723,8 @@ function vInicio() {
   const M = S.month, st = stats(M), pv = stats(addM(M, -1));
   let cmp = "";
   if (pv.gastos > 0 && st.gastos > 0) { const d = (st.gastos - pv.gastos) / pv.gastos * 100; cmp = `<div class="cmp">${d > 0 ? "▲" : "▼"} Gastaste ${Math.abs(d).toFixed(0)}% ${d > 0 ? "más" : "menos"} que en ${mOnly(addM(M, -1))}</div>`; }
-  const alerts = [];
-  for (const [id, b] of Object.entries(budFor(M).b)) { if (!S.cfg.cats.some(c => c.id === id)) continue; const sp = st.byCat[id] || 0; if (b > 0 && sp > b) alerts.push(`<div class="alert">⚠️ Te pasaste en ${esc(cat(id).n)} por ${money(sp - b)}</div>`); else if (b > 0 && sp > b * .8) alerts.push(`<div class="alert" style="background:#2E2410;color:#F2D58A">🟡 Usaste el ${Math.round(sp / b * 100)}% de ${esc(cat(id).n)}</div>`); }
+  const alerts = [], budAlerts = [];
+  for (const [id, b] of Object.entries(budFor(M).b)) { if (!S.cfg.cats.some(c => c.id === id)) continue; const sp = st.byCat[id] || 0; if (b > 0 && sp > b) budAlerts.push(`<div class="alert">⚠️ Te pasaste en ${esc(cat(id).n)} por ${money(sp - b)}</div>`); else if (b > 0 && sp > b * .8) budAlerts.push(`<div class="alert" style="background:#2E2410;color:#F2D58A">🟡 Usaste el ${Math.round(sp / b * 100)}% de ${esc(cat(id).n)}</div>`); }
   const pf = pendingFixed(M);
   if (pf.length) alerts.push(`<div class="alert info">📌 ${pf.length} gasto${pf.length > 1 ? "s" : ""} fijo${pf.length > 1 ? "s" : ""} sin registrar este mes<button data-act="goFixed">Ver</button></div>`);
   if (st.noRate) alerts.push(`<div class="alert">💲 Tenés consumos en dólares en las tarjetas y falta la cotización<button data-act="usd">Cargar</button></div>`);
@@ -748,6 +748,7 @@ function vInicio() {
   </div>
   ${alerts.join("")}
   ${budgetCard(M, st)}
+  ${budAlerts.join("")}
   ${extraCard()}
   ${!hasData ? `<div class="card"><h3>¡Arranquemos!</h3><div class="note">Tocá el <b>+</b> para cargar tu primer gasto o ingreso. Las compras con tarjeta se cargan en la pestaña <b>Tarjetas</b>; acá, en Gastos, anotás lo que pagás del resumen.</div></div>` : ""}
   <div class="card"><h3>Por medio de pago</h3><div class="tiles">
