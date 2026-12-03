@@ -267,11 +267,11 @@ function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.ad
 function banner(msg) { const b = $("#banner"); if (!msg) { b.classList.add("hidden"); return; } b.textContent = msg; b.classList.remove("hidden"); }
 
 /* ---------- datos por defecto ---------- */
-/* comida y limpieza: una categoría por semana del mes (1 al 7, 8 al 14, 15 al 21, 22 a fin de mes) */
-const WEEK_CATS = [1, 2, 3, 4, 5].map(n => ({id: "wk" + n, n: "Comida y limpieza · semana " + n, i: "🧺", t: "gasto"}));
+/* comida y limpieza: una sola categoría para todo el mes (antes eran 5, una por semana: wk1 a wk5) */
+const CYL = {id: "cyl", n: "Comida y limpieza", i: "🧺", t: "gasto"};
 const DEF_CATS = [
   {id:"super",n:"Supermercado",i:"🛒",t:"gasto"},{id:"comida",n:"Comida y delivery",i:"🍔",t:"gasto"},
-  ...WEEK_CATS,
+  {...CYL},
   {id:"trans",n:"Transporte",i:"🚌",t:"gasto"},{id:"serv",n:"Servicios",i:"💡",t:"gasto"},
   {id:"alq",n:"Alquiler / expensas",i:"🏠",t:"gasto"},{id:"salud",n:"Salud",i:"💊",t:"gasto"},
   {id:"ropa",n:"Ropa",i:"👕",t:"gasto"},{id:"salida",n:"Salidas",i:"🎉",t:"gasto"},
@@ -309,20 +309,45 @@ function applyCfg(d) {
   const c = defCfg();
   if (d && typeof d === "object") for (const k of Object.keys(c)) if (d[k] !== undefined && typeof d[k] === typeof c[k] && Array.isArray(d[k]) === Array.isArray(c[k])) c[k] = d[k];
   if (!c.cats.length) c.cats = DEF_CATS.map(x => ({...x}));
-  /* una sola vez: suma las 4 categorías semanales a cuentas que ya existían (si después borrás alguna, no vuelve) */
-  if (!c.mig.wk) {
-    const miss = WEEK_CATS.filter(w => !c.cats.some(x => x.id === w.id)).map(w => ({...w}));
-    if (miss.length) { const i = c.cats.findIndex(x => x.id === "comida"); c.cats = i >= 0 ? [...c.cats.slice(0, i + 1), ...miss, ...c.cats.slice(i + 1)] : [...c.cats, ...miss]; }
-    c.mig = {...c.mig, wk: 1, wk5: 1};
-  }
+  /* las categorías semanales ya no se agregan: comida y limpieza es una sola categoría mensual */
+  if (!c.mig.wk || !c.mig.wk5) c.mig = {...c.mig, wk: 1, wk5: 1};
   /* una sola vez: si ya tenías un dólar cargado a mano, se respeta; si no, los ahorros usan el MEP automático */
   if (!c.mig.tj) { if (!c.cats.some(x => x.id === "pagotj")) { const nc = {id: "pagotj", n: "Pago de tarjetas", i: "💳", t: "gasto"}, i = c.cats.findIndex(x => x.id === "otros"); c.cats = i >= 0 ? [...c.cats.slice(0, i), nc, ...c.cats.slice(i)] : [...c.cats, nc]; } c.mig = {...c.mig, tj: 1}; }
   if (!c.mig.fx) { if (Number(c.usd) > 0 && !(d && d.usdSrc !== undefined)) c.usdSrc = ""; c.mig = {...c.mig, fx: 1}; }
-  if (!c.mig.wk5) {
-    if (!c.cats.some(x => x.id === "wk5")) { const w = {...WEEK_CATS[4]}, i = c.cats.findIndex(x => x.id === "wk4"); c.cats = i >= 0 ? [...c.cats.slice(0, i + 1), w, ...c.cats.slice(i + 1)] : [...c.cats, w]; }
-    c.mig = {...c.mig, wk5: 1};
-  }
   S.cfg = c;
+}
+/* junta "Comida y limpieza · semana 1 a 5" en una sola categoría mensual: los gastos pasan a la nueva,
+   y en cada presupuesto se suman los topes de las semanas. No borra gastos ni cambia importes.
+   Se puede llamar siempre: si ya no quedan semanas, no hace nada. Devuelve qué cambió para guardarlo. */
+const isWkId = id => /^wk[1-5]$/.test(id || "");
+function mergeWeekCats() {
+  const c = S.cfg, out = {cfg: false, months: []}, to = id => isWkId(id) ? CYL.id : id;
+  const wks = c.cats.filter(x => isWkId(x.id));
+  if (wks.length) {
+    const i = c.cats.findIndex(x => isWkId(x.id)), rest = c.cats.filter(x => !isWkId(x.id));
+    const nc = {...CYL, i: wks[0].i || CYL.i, ...(wks[0].g ? {g: wks[0].g} : {})};
+    c.cats = rest.some(x => x.id === CYL.id) ? rest : [...rest.slice(0, i), nc, ...rest.slice(i)];
+    out.cfg = true;
+  }
+  const sumB = b => {
+    if (!b || typeof b !== "object" || !Object.keys(b).some(isWkId)) return b;
+    const o = {}; let tot = 0;
+    for (const [k, v] of Object.entries(b)) { if (isWkId(k) || k === CYL.id) tot += Number(v) || 0; else o[k] = v; }
+    if (tot > 0) o[CYL.id] = Math.round(tot * 100) / 100;
+    out.cfg = true; return o;
+  };
+  c.budgets = sumB(c.budgets);
+  if (c.mbudgets) for (const ym of Object.keys(c.mbudgets)) { const mb = c.mbudgets[ym]; if (mb && mb.cats) { const nb = sumB(mb.cats); if (nb !== mb.cats) c.mbudgets[ym] = {...mb, cats: nb}; } }
+  if ((c.fixed || []).some(x => isWkId(x.cat))) { c.fixed = c.fixed.map(x => isWkId(x.cat) ? {...x, cat: CYL.id} : x); out.cfg = true; }
+  if ((c.quick || []).some(x => isWkId(x.cat))) { c.quick = c.quick.map(x => { if (!isWkId(x.cat)) return x; const {split, ...r} = x; return {...r, cat: CYL.id}; }); out.cfg = true; }
+  if (c.weekly && (c.weekly.cats || []).some(isWkId)) { c.weekly = {...c.weekly, cats: [...new Set(c.weekly.cats.map(to))]}; out.cfg = true; }
+  for (const ym of Object.keys(S.months)) if (S.months[ym].some(it => isWkId(it.cat))) { S.months[ym] = S.months[ym].map(it => isWkId(it.cat) ? {...it, cat: CYL.id} : it); out.months.push(ym); }
+  return out;
+}
+function saveMerged(r) {
+  if (!r.cfg && !r.months.length) return;
+  if (S.mode === "local") { saveLocal(); return; }
+  if (r.cfg) persist("config"); r.months.forEach(saveMonth);
 }
 function persist(docId) {
   if (S.mode === "local") { saveLocal(); return; }
@@ -344,7 +369,7 @@ const saveMonth = ym => persist("m-" + ym);
 function saveLocal() { try { localStorage.setItem(LS, JSON.stringify({cfg: S.cfg, months: S.months, sav: S.sav})); } catch (e) { toast("Este navegador no deja guardar."); } }
 function useLocal() {
   S.mode = "local";
-  try { const d = JSON.parse(localStorage.getItem(LS) || "null"); if (d) { applyCfg(d.cfg); S.months = d.months || {}; for (const k in S.months) S.months[k] = cleanItems(S.months[k]); S.sav = cleanItems(d.sav); } } catch (e) {}
+  try { const d = JSON.parse(localStorage.getItem(LS) || "null"); if (d) { applyCfg(d.cfg); S.months = d.months || {}; for (const k in S.months) S.months[k] = cleanItems(S.months[k]); S.sav = cleanItems(d.sav); saveMerged(mergeWeekCats()); } } catch (e) {}
   if (!STANDALONE) banner("Modo local: los datos se guardan solo en este navegador.");
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   S.fresh = true; S.ready = true; render();
@@ -379,6 +404,8 @@ function listen(fromFb) {
       else if (d.id.startsWith("m-")) months[d.id.slice(2)] = cleanItems(data.items);
     }
     applyCfg(cfg); S.months = months; S.sav = sav;
+    /* se junta siempre en pantalla, pero se guarda solo con datos frescos del servidor (no de la copia local) */
+    const mg = mergeWeekCats(); if (!snap.metadata.fromCache) saveMerged(mg);
     if (!snap.metadata.fromCache) { S.fresh = true; clearTimeout(timer); banner(""); if (fromFb && first) { first = false; if (snap.empty) offerUpload(); } }
     S.ready = true; render();
   }, err => {
@@ -1998,6 +2025,7 @@ function restoreBackup(text) {
 function applyRestore(d) {
   const oldMonths = Object.keys(S.months);
   applyCfg(d.cfg); S.months = {}; for (const k in d.months) if (/^\d{4}-\d{2}$/.test(k)) S.months[k] = cleanItems(d.months[k]); S.sav = cleanItems(d.sav);
+  mergeWeekCats();
   if (S.mode === "local") saveLocal();
   else { persist("config"); persist("savings"); for (const k of new Set([...oldMonths, ...Object.keys(S.months)])) { if (!S.months[k]) S.months[k] = []; saveMonth(k); } }
   closeSheet(); toast("Datos restaurados"); render();
